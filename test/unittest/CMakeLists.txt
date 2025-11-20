@@ -71,7 +71,7 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DRAPIDJSON_HAS_STDSTRING=1")
 
 add_library(namespacetest STATIC namespacetest.cpp)
 
-add_executable(unittest ${UNITTEST_SOURCES})
+add_executable(unittest ${UNITTEST_SOURCES} diffunittest.cpp)
 target_link_libraries(unittest ${TEST_LIBRARIES} namespacetest)
 
 add_dependencies(tests unittest)
