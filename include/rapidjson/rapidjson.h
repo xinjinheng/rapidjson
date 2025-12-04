@@ -738,4 +738,8 @@ enum Type {
 
 RAPIDJSON_NAMESPACE_END
 
+// Include timeout functionality
+#include "timeoutfilereadstream.h"
+#include "timeout.h"
+
 #endif // RAPIDJSON_RAPIDJSON_H_
