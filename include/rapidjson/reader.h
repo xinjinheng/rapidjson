@@ -155,6 +155,7 @@ enum ParseFlag {
     kParseTrailingCommasFlag = 128, //!< Allow trailing commas at the end of objects and arrays.
     kParseNanAndInfFlag = 256,      //!< Allow parsing NaN, Inf, Infinity, -Inf and -Infinity as doubles.
     kParseEscapedApostropheFlag = 512,  //!< Allow escaped apostrophe in strings.
+    kParseTimeoutFlag = 1024,           //!< Enable timeout control during parsing.
     kParseDefaultFlags = RAPIDJSON_PARSE_DEFAULT_FLAGS  //!< Default parse flags. Can be customized by defining RAPIDJSON_PARSE_DEFAULT_FLAGS
 };
 
@@ -601,6 +602,62 @@ public:
         return Parse<kParseDefaultFlags>(is, handler);
     }
 
+    //! Parse JSON text with timeout control.
+    /*! \tparam parseFlags Combination of \ref ParseFlag.
+        \tparam InputStream Type of input stream, implementing Stream concept
+        \tparam Handler Type of handler, implementing Handler concept.
+        \param is Input stream to be parsed.
+        \param handler The handler to receive events.
+        \param timeoutMs Timeout in milliseconds. Default is 30000 (30 seconds).
+        \return Whether the parsing is successful.
+    */
+    template <unsigned parseFlags, typename InputStream, typename Handler>
+    ParseResult Parse(InputStream& is, Handler& handler, size_t timeoutMs) {
+        if (parseFlags & kParseIterativeFlag)
+            return IterativeParse<parseFlags>(is, handler, timeoutMs);
+
+        parseResult_.Clear();
+
+        ClearStackOnExit scope(*this);
+
+        SkipWhitespaceAndComments<parseFlags>(is);
+        RAPIDJSON_PARSE_ERROR_EARLY_RETURN(parseResult_);
+
+        if (RAPIDJSON_UNLIKELY(is.Peek() == '\0')) {
+            RAPIDJSON_PARSE_ERROR_NORETURN(kParseErrorDocumentEmpty, is.Tell());
+            RAPIDJSON_PARSE_ERROR_EARLY_RETURN(parseResult_);
+        }
+        else {
+            ParseValue<parseFlags, true>(is, handler, timeoutMs);
+            RAPIDJSON_PARSE_ERROR_EARLY_RETURN(parseResult_);
+
+            if (!(parseFlags & kParseStopWhenDoneFlag)) {
+                SkipWhitespaceAndComments<parseFlags>(is);
+                RAPIDJSON_PARSE_ERROR_EARLY_RETURN(parseResult_);
+
+                if (RAPIDJSON_UNLIKELY(is.Peek() != '\0')) {
+                    RAPIDJSON_PARSE_ERROR_NORETURN(kParseErrorDocumentRootNotSingular, is.Tell());
+                    RAPIDJSON_PARSE_ERROR_EARLY_RETURN(parseResult_);
+                }
+            }
+        }
+
+        return parseResult_;
+    }
+
+    //! Parse JSON text with timeout control (with \ref kParseDefaultFlags).
+    /*! \tparam InputStream Type of input stream, implementing Stream concept
+        \tparam Handler Type of handler, implementing Handler concept.
+        \param is Input stream to be parsed.
+        \param handler The handler to receive events.
+        \param timeoutMs Timeout in milliseconds. Default is 30000 (30 seconds).
+        \return Whether the parsing is successful.
+    */
+    template <typename InputStream, typename Handler>
+    ParseResult Parse(InputStream& is, Handler& handler, size_t timeoutMs) {
+        return Parse<kParseDefaultFlags>(is, handler, timeoutMs);
+    }
+
     //! Initialize JSON text token-by-token parsing
     /*!
      */
@@ -618,7 +675,29 @@ public:
      */
     template <unsigned parseFlags, typename InputStream, typename Handler>
     bool IterativeParseNext(InputStream& is, Handler& handler) {
+        return IterativeParseNext<parseFlags>(is, handler, 0);
+    }
+
+    //! Parse one token from JSON text with timeout control
+    /*! \tparam InputStream Type of input stream, implementing Stream concept
+        \tparam Handler Type of handler, implementing Handler concept.
+        \param is Input stream to be parsed.
+        \param handler The handler to receive events.
+        \param timeoutMs Timeout in milliseconds. 0 means no timeout.
+        \return Whether the parsing is successful.
+     */
+    template <unsigned parseFlags, typename InputStream, typename Handler>
+    bool IterativeParseNext(InputStream& is, Handler& handler, size_t timeoutMs) {
         while (RAPIDJSON_LIKELY(is.Peek() != '\0')) {
+            // Check for timeout if enabled
+            if (timeoutMs > 0 && (parseFlags & kParseTimeoutFlag)) {
+                // Check if the stream has a timeout method
+                if (is.IsTimeout()) {
+                    RAPIDJSON_PARSE_ERROR_NORETURN(kParseErrorTimeout, is.Tell());
+                    return false;
+                }
+            }
+
             SkipWhitespaceAndComments<parseFlags>(is);
 
             Token t = Tokenize(is.Peek());
@@ -2223,6 +2302,51 @@ private:
         return parseResult_;
     }
 
+    template <unsigned parseFlags, typename InputStream, typename Handler>
+    ParseResult IterativeParse(InputStream& is, Handler& handler, size_t timeoutMs) {
+        parseResult_.Clear();
+        ClearStackOnExit scope(*this);
+        IterativeParsingState state = IterativeParsingStartState;
+
+        // Set timeout
+        uint64_t startTime = internal::GetTimeMS();
+        uint64_t timeoutTime = startTime + timeoutMs;
+
+        SkipWhitespaceAndComments<parseFlags>(is);
+        RAPIDJSON_PARSE_ERROR_EARLY_RETURN(parseResult_);
+        while (is.Peek() != '\0') {
+            // Check timeout
+            if (internal::GetTimeMS() >= timeoutTime) {
+                RAPIDJSON_PARSE_ERROR(kParseErrorTimeout, is.Tell());
+                break;
+            }
+
+            Token t = Tokenize(is.Peek());
+            IterativeParsingState n = Predict(state, t);
+            IterativeParsingState d = Transit<parseFlags>(state, t, n, is, handler);
+
+            if (d == IterativeParsingErrorState) {
+                HandleError(state, is);
+                break;
+            }
+
+            state = d;
+
+            // Do not further consume streams if a root JSON has been parsed.
+            if ((parseFlags & kParseStopWhenDoneFlag) && state == IterativeParsingFinishState)
+                break;
+
+            SkipWhitespaceAndComments<parseFlags>(is);
+            RAPIDJSON_PARSE_ERROR_EARLY_RETURN(parseResult_);
+        }
+
+        // Handle the end of file.
+        if (state != IterativeParsingFinishState && !HasParseError())
+            HandleError(state, is);
+
+        return parseResult_;
+    }
+
     static const size_t kDefaultStackCapacity = 256;    //!< Default stack capacity in bytes for storing a single decoded string.
     internal::Stack<StackAllocator> stack_;  //!< A stack for storing decoded string temporarily during non-destructive parsing.
     ParseResult parseResult_;
@@ -2231,6 +2355,20 @@ private:
 
 //! Reader with UTF8 encoding and default allocator.
 typedef GenericReader<UTF8<>, UTF8<> > Reader;
+
+//! Parse JSON text with timeout control
+/*! \tparam InputStream Type of input stream, implementing Stream concept
+    \tparam Handler Type of handler, implementing Handler concept.
+    \param is Input stream to be parsed.
+    \param handler The handler to receive events.
+    \param timeoutMs Timeout in milliseconds. Default is 30000 (30 seconds).
+    \return Whether the parsing is successful.
+ */
+template <typename InputStream, typename Handler>
+inline bool ParseWithTimeout(InputStream& is, Handler& handler, size_t timeoutMs = 30000) {
+    GenericReader<UTF8<>, UTF8<>> reader;
+    return reader.Parse<kParseDefaultFlags | kParseTimeoutFlag>(is, handler, timeoutMs);
+}
 
 RAPIDJSON_NAMESPACE_END
 
