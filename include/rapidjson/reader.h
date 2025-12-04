@@ -155,6 +155,7 @@ enum ParseFlag {
     kParseTrailingCommasFlag = 128, //!< Allow trailing commas at the end of objects and arrays.
     kParseNanAndInfFlag = 256,      //!< Allow parsing NaN, Inf, Infinity, -Inf and -Infinity as doubles.
     kParseEscapedApostropheFlag = 512,  //!< Allow escaped apostrophe in strings.
+    kParseTimeoutFlag = 1024,        //!< Enable timeout detection during parsing.
     kParseDefaultFlags = RAPIDJSON_PARSE_DEFAULT_FLAGS  //!< Default parse flags. Can be customized by defining RAPIDJSON_PARSE_DEFAULT_FLAGS
 };
 
@@ -689,6 +690,10 @@ public:
 
 protected:
     void SetParseError(ParseErrorCode code, size_t offset) { parseResult_.Set(code, offset); }
+
+public:
+    //! Set the timeout for parsing operations.
+
 
 private:
     // Prohibit copy constructor & assignment operator.
@@ -2227,6 +2232,8 @@ private:
     internal::Stack<StackAllocator> stack_;  //!< A stack for storing decoded string temporarily during non-destructive parsing.
     ParseResult parseResult_;
     IterativeParsingState state_;
+
+
 }; // class GenericReader
 
 //! Reader with UTF8 encoding and default allocator.

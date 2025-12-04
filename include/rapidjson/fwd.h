@@ -63,6 +63,7 @@ typedef GenericStringBuffer<UTF8<char>, CrtAllocator> StringBuffer;
 // filereadstream.h
 
 class FileReadStream;
+class TimeoutFileReadStream;
 
 // filewritestream.h
 
