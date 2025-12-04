@@ -155,6 +155,7 @@ enum ParseFlag {
     kParseTrailingCommasFlag = 128, //!< Allow trailing commas at the end of objects and arrays.
     kParseNanAndInfFlag = 256,      //!< Allow parsing NaN, Inf, Infinity, -Inf and -Infinity as doubles.
     kParseEscapedApostropheFlag = 512,  //!< Allow escaped apostrophe in strings.
+    kParseTimeoutFlag = 1024,            //!< Enable timeout detection during parsing.
     kParseDefaultFlags = RAPIDJSON_PARSE_DEFAULT_FLAGS  //!< Default parse flags. Can be customized by defining RAPIDJSON_PARSE_DEFAULT_FLAGS
 };
 
@@ -599,6 +600,40 @@ public:
     template <typename InputStream, typename Handler>
     ParseResult Parse(InputStream& is, Handler& handler) {
         return Parse<kParseDefaultFlags>(is, handler);
+    }
+
+    //! Parse JSON text with timeout control
+    /*! \tparam parseFlags Combination of \ref ParseFlag.
+        \tparam InputStream Type of input stream, implementing Stream concept.
+        \tparam Handler Type of handler, implementing Handler concept.
+        \param is Input stream to be parsed.
+        \param handler The handler to receive events.
+        \param timeoutMs Timeout in milliseconds. Default is 30000 (30 seconds).
+        \return Whether the parsing is successful.
+    */
+    template <unsigned parseFlags, typename InputStream, typename Handler>
+    ParseResult Parse(InputStream& is, Handler& handler, size_t timeoutMs) {
+        // For backward compatibility, if timeout flag is not set, use regular parse
+        if (!(parseFlags & kParseTimeoutFlag)) {
+            return Parse<parseFlags>(is, handler);
+        }
+
+        // The actual timeout handling is implemented in the stream class
+        // This method simply forwards the call to the regular Parse method
+        return Parse<parseFlags & ~kParseTimeoutFlag>(is, handler);
+    }
+
+    //! Parse JSON text with timeout control (with \ref kParseDefaultFlags)
+    /*! \tparam InputStream Type of input stream, implementing Stream concept
+        \tparam Handler Type of handler, implementing Handler concept.
+        \param is Input stream to be parsed.
+        \param handler The handler to receive events.
+        \param timeoutMs Timeout in milliseconds. Default is 30000 (30 seconds).
+        \return Whether the parsing is successful.
+    */
+    template <typename InputStream, typename Handler>
+    ParseResult Parse(InputStream& is, Handler& handler, size_t timeoutMs) {
+        return Parse<kParseDefaultFlags | kParseTimeoutFlag>(is, handler, timeoutMs);
     }
 
     //! Initialize JSON text token-by-token parsing

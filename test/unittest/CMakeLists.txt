@@ -26,6 +26,7 @@ set(UNITTEST_SOURCES
     strfunctest.cpp
     stringbuffertest.cpp
     strtodtest.cpp
+    timeouttest.cpp
     unittest.cpp
     uritest.cpp
     valuetest.cpp
