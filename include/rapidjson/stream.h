@@ -101,6 +101,96 @@ inline void PutN(Stream& stream, Ch c, size_t n) {
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// NetworkStreamBase
+
+//! Base class for network streams with timeout and data validation support.
+/*! This class provides common functionality for network streams, including:
+    - Timeout control
+    - Data validation
+    - Network error handling
+
+    
+ote This is a base class and should be inherited by specific network stream implementations.
+*/
+class NetworkStreamBase {
+public:
+    typedef unsigned char Ch;
+
+    //! Constructor
+    NetworkStreamBase() : timeout_(0), bytesReceived_(0), checksum_(0) {}
+
+    //! Set timeout for network operations (in milliseconds)
+    void SetTimeout(size_t timeout) { timeout_ = timeout; }
+
+    //! Get current timeout setting
+    size_t GetTimeout() const { return timeout_; }
+
+    //! Get number of bytes received
+    size_t GetBytesReceived() const { return bytesReceived_; }
+
+    //! Reset the stream state
+    void Reset() {
+        bytesReceived_ = 0;
+        checksum_ = 0;
+    }
+
+    //! Calculate checksum for received data
+    uint32_t CalculateChecksum(const void* data, size_t size) {
+        const unsigned char* bytes = static_cast<const unsigned char*>(data);
+        uint32_t checksum = 0;
+        for (size_t i = 0; i < size; i++) {
+            checksum = (checksum << 1) | (checksum >> 31);
+            checksum ^= bytes[i];
+        }
+        return checksum;
+    }
+
+    //! Validate received data checksum
+    bool ValidateChecksum(const void* data, size_t size, uint32_t expectedChecksum) {
+        return CalculateChecksum(data, size) == expectedChecksum;
+    }
+
+protected:
+    size_t timeout_;          //!< Timeout in milliseconds (0 = no timeout)
+    size_t bytesReceived_;    //!< Total bytes received
+    uint32_t checksum_;       //!< Current checksum of received data
+};
+
+///////////////////////////////////////////////////////////////////////////////
+// NetworkStreamError
+
+//! Exception class for network stream errors.
+class NetworkStreamError {
+public:
+    enum ErrorCode {
+        kNoError = 0,
+        kTimeout,
+        kDisconnect,
+        kDataCorruption,
+        kBufferFull
+    };
+
+    NetworkStreamError(ErrorCode code, size_t offset = 0) : code_(code), offset_(offset) {}
+
+    ErrorCode GetCode() const { return code_; }
+    size_t GetOffset() const { return offset_; }
+
+    const char* GetMessage() const {
+        switch (code_) {
+            case kTimeout: return "Network timeout";
+            case kDisconnect: return "Network disconnected";
+            case kDataCorruption: return "Data corruption detected";
+            case kBufferFull: return "Network buffer full";
+            default: return "Unknown network error";
+        }
+    }
+
+private:
+    ErrorCode code_;
+    size_t offset_;
+};
+
+///////////////////////////////////////////////////////////////////////////////
 // GenericStreamWrapper
 
 //! A Stream Wrapper
@@ -135,6 +225,13 @@ public:
     // wrapper for AutoUTFInputStream
     UTFType GetType() const { return is_.GetType(); }
     bool HasBOM() const { return is_.HasBOM(); }
+
+    // wrapper for NetworkStreamBase
+    void SetTimeout(size_t timeout) { is_.SetTimeout(timeout); }
+    size_t GetTimeout() const { return is_.GetTimeout(); }
+    size_t GetBytesReceived() const { return is_.GetBytesReceived(); }
+    void Reset() { is_.Reset(); }
+    bool ValidateChecksum(const void* data, size_t size, uint32_t expectedChecksum) { return is_.ValidateChecksum(data, size, expectedChecksum); }
 
 protected:
     InputStream& is_;
