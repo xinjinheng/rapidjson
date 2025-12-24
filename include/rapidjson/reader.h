@@ -25,6 +25,8 @@
 #include "internal/stack.h"
 #include "internal/strtod.h"
 #include <limits>
+#include <string>
+#include <cstring>
 
 #if defined(RAPIDJSON_SIMD) && defined(_MSC_VER)
 #include <intrin.h>
@@ -686,6 +688,101 @@ public:
 
     //! Get the position of last parsing error in input, 0 otherwise.
     size_t GetErrorOffset() const { return parseResult_.Offset(); }
+
+    //! Save the current parsing state for later resumption
+    /*! \return A string representing the current parsing state
+     */
+    std::string SaveState() const {
+        std::string stateStr;
+        
+        // Save state_ (4 bytes)
+        int stateInt = static_cast<int>(state_);
+        stateStr += reinterpret_cast<const char*>(&stateInt), sizeof(stateInt);
+        
+        // Save parseResult_ (4 bytes code + 8 bytes offset)
+        ParseErrorCode code = parseResult_.Code();
+        size_t offset = parseResult_.Offset();
+        stateStr += reinterpret_cast<const char*>(&code), sizeof(code);
+        stateStr += reinterpret_cast<const char*>(&offset), sizeof(offset);
+        
+        // Save stack information
+        size_t stackSize = stack_.GetSize();
+        stateStr += reinterpret_cast<const char*>(&stackSize), sizeof(stackSize);
+        
+        // Save stack contents
+        if (stackSize > 0 && stack_.template Bottom<char>() != nullptr) {
+            stateStr.append(stack_.template Bottom<char>(), stackSize);
+        }
+        
+        return stateStr;
+    }
+
+    //! Restore a previously saved parsing state
+    /*! \param stateStr The saved state string
+     */
+    void RestoreState(const std::string& stateStr) {
+        if (stateStr.size() < sizeof(int) + sizeof(ParseErrorCode) + sizeof(size_t) + sizeof(size_t)) {
+            // Invalid state string
+            return;
+        }
+        
+        size_t pos = 0;
+        
+        // Restore state_
+        int stateInt;
+        memcpy(&stateInt, stateStr.data() + pos, sizeof(stateInt));
+        pos += sizeof(stateInt);
+        state_ = static_cast<IterativeParsingState>(stateInt);
+        
+        // Restore parseResult_
+        ParseErrorCode code;
+        size_t offset;
+        memcpy(&code, stateStr.data() + pos, sizeof(code));
+        pos += sizeof(code);
+        memcpy(&offset, stateStr.data() + pos, sizeof(offset));
+        pos += sizeof(offset);
+        parseResult_.Set(code, offset);
+        
+        // Restore stack
+        size_t stackSize;
+        memcpy(&stackSize, stateStr.data() + pos, sizeof(stackSize));
+        pos += sizeof(stackSize);
+        
+        if (stackSize > 0 && pos + stackSize <= stateStr.size()) {
+            // Clear current stack
+            stack_.Clear();
+            
+            // Reserve space for restored stack
+            stack_.template Reserve<char>(stackSize);
+            
+            // Copy stack contents
+            memcpy(stack_.template PushUnsafe<char>(stackSize), stateStr.data() + pos, stackSize);
+        }
+    }
+
+    //! Handle network interruption and safely terminate parsing
+    void HandleNetworkInterruption(size_t offset) {
+        SetParseError(kParseErrorNetworkInterrupted, offset);
+        stack_.Clear(); // Release resources
+    }
+
+    //! Handle network timeout
+    void HandleNetworkTimeout(size_t offset) {
+        SetParseError(kParseErrorNetworkTimeout, offset);
+        stack_.Clear(); // Release resources
+    }
+
+    //! Handle invalid network data
+    void HandleNetworkInvalidData(size_t offset) {
+        SetParseError(kParseErrorNetworkInvalidData, offset);
+        stack_.Clear(); // Release resources
+    }
+
+    //! Handle network memory error
+    void HandleNetworkMemoryError(size_t offset) {
+        SetParseError(kParseErrorNetworkMemoryError, offset);
+        stack_.Clear(); // Release resources
+    }
 
 protected:
     void SetParseError(ParseErrorCode code, size_t offset) { parseResult_.Set(code, offset); }
