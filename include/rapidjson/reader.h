@@ -538,6 +538,33 @@ template<> inline void SkipWhitespace(EncodedInputStream<UTF8<>, MemoryStream>& 
 template <typename SourceEncoding, typename TargetEncoding, typename StackAllocator = CrtAllocator>
 class GenericReader {
 public:
+    // Iterative Parsing States
+    enum IterativeParsingState {
+        IterativeParsingFinishState = 0, // sink states at top
+        IterativeParsingErrorState,      // sink states at top
+        IterativeParsingStartState,
+
+        // Object states
+        IterativeParsingObjectInitialState,
+        IterativeParsingMemberKeyState,
+        IterativeParsingMemberValueState,
+        IterativeParsingObjectFinishState,
+
+        // Array states
+        IterativeParsingArrayInitialState,
+        IterativeParsingElementState,
+        IterativeParsingArrayFinishState,
+
+        // Single value state
+        IterativeParsingValueState,
+
+        // Delimiter states (at bottom)
+        IterativeParsingElementDelimiterState,
+        IterativeParsingMemberDelimiterState,
+        IterativeParsingKeyValueDelimiterState,
+
+        cIterativeParsingStateCount
+    };
     typedef typename SourceEncoding::Ch Ch; //!< SourceEncoding character type
 
     //! Constructor.
@@ -546,6 +573,89 @@ public:
     */
     GenericReader(StackAllocator* stackAllocator = 0, size_t stackCapacity = kDefaultStackCapacity) :
         stack_(stackAllocator, stackCapacity), parseResult_(), state_(IterativeParsingStartState) {}
+
+    //! Save the current parsing state for network streaming
+    /*! \param state Output parameter to store the current parsing state
+        \return true if state is saved successfully
+    */
+    bool SaveParsingState(IterativeParsingState* state) const {
+        if (state) {
+            *state = state_;
+            return true;
+        }
+        return false;
+    }
+
+    //! Restore a previously saved parsing state
+    /*! \param state The parsing state to restore
+        \return true if state is restored successfully
+    */
+    bool RestoreParsingState(IterativeParsingState state) {
+        state_ = state;
+        return true;
+    }
+
+    //! Check if current state is recoverable after network interruption
+    bool IsStateRecoverable() const {
+        // States that are recoverable after network interruption
+        return state_ == IterativeParsingMemberKeyState ||
+               state_ == IterativeParsingMemberValueState ||
+               state_ == IterativeParsingElementState ||
+               state_ == IterativeParsingKeyValueDelimiterState ||
+               state_ == IterativeParsingMemberDelimiterState ||
+               state_ == IterativeParsingElementDelimiterState;
+    }
+
+    //! Set network error
+    void SetNetworkError(ParseErrorCode errorCode, size_t offset = 0) {
+        parseResult_.Set(errorCode, offset);
+        state_ = IterativeParsingErrorState;
+    }
+
+    //! Check if current error is a network error
+    bool IsNetworkError() const {
+        return parseResult_.Code() >= kParseErrorNetworkTimeout && parseResult_.Code() <= kParseErrorNetworkBufferFull;
+    }
+
+    //! Safely terminate parsing due to network interruption
+    /*! This method cleans up resources and prepares the parser for recovery
+        \param errorCode The network error code
+        \param offset The offset where the error occurred
+        \return true if termination was successful
+    */
+    bool SafelyTerminateNetworkParsing(ParseErrorCode errorCode, size_t offset = 0) {
+        SetNetworkError(errorCode, offset);
+        ClearStack();
+        return true;
+    }
+
+    //! Prepare parser for network recovery
+    /*! This method should be called before attempting to resume parsing after network interruption
+        \return true if parser is ready for recovery
+    */
+    bool PrepareForNetworkRecovery() {
+        if (IsNetworkError() && IsStateRecoverable()) {
+            parseResult_.Clear();
+            return true;
+        }
+        return false;
+    }
+
+    //! Get network error information
+    /*! \param errorCode Output parameter for the error code
+        \param offset Output parameter for the error offset
+        \return true if there is a network error
+    */
+    bool GetNetworkError(ParseErrorCode* errorCode, size_t* offset = 0) const {
+        if (IsNetworkError()) {
+            if (errorCode)
+                *errorCode = parseResult_.Code();
+            if (offset)
+                *offset = parseResult_.Offset();
+            return true;
+        }
+        return false;
+    }
 
     //! Parse JSON text.
     /*! \tparam parseFlags Combination of \ref ParseFlag.
@@ -1765,34 +1875,6 @@ private:
     }
 
     // Iterative Parsing
-
-    // States
-    enum IterativeParsingState {
-        IterativeParsingFinishState = 0, // sink states at top
-        IterativeParsingErrorState,      // sink states at top
-        IterativeParsingStartState,
-
-        // Object states
-        IterativeParsingObjectInitialState,
-        IterativeParsingMemberKeyState,
-        IterativeParsingMemberValueState,
-        IterativeParsingObjectFinishState,
-
-        // Array states
-        IterativeParsingArrayInitialState,
-        IterativeParsingElementState,
-        IterativeParsingArrayFinishState,
-
-        // Single value state
-        IterativeParsingValueState,
-
-        // Delimiter states (at bottom)
-        IterativeParsingElementDelimiterState,
-        IterativeParsingMemberDelimiterState,
-        IterativeParsingKeyValueDelimiterState,
-
-        cIterativeParsingStateCount
-    };
 
     // Tokens
     enum Token {
