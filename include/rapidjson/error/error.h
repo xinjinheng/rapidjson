@@ -86,7 +86,11 @@ enum ParseErrorCode {
     kParseErrorNumberMissExponent,              //!< Miss exponent in number.
 
     kParseErrorTermination,                     //!< Parsing was terminated.
-    kParseErrorUnspecificSyntaxError            //!< Unspecific syntax error.
+    kParseErrorUnspecificSyntaxError,           //!< Unspecific syntax error.
+    kParseErrorNetworkInterrupted,              //!< Network connection interrupted.
+    kParseErrorNetworkTimeout,                  //!< Network operation timed out.
+    kParseErrorNetworkInvalidData,              //!< Received invalid data from network.
+    kParseErrorNetworkMemoryError               //!< Memory error during network operation.
 };
 
 //! Result of parsing (wraps ParseErrorCode)

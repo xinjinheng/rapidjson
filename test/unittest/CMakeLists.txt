@@ -15,6 +15,7 @@ set(UNITTEST_SOURCES
     istreamwrappertest.cpp
     jsoncheckertest.cpp
     namespacetest.cpp
+    networktest.cpp
     pointertest.cpp
     platformtest.cpp
     prettywritertest.cpp
